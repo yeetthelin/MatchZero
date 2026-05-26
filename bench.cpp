@@ -32,8 +32,11 @@ T percentile(std::vector<T> values, double pct) {
 
 }  // namespace
 
-int main() {
-    constexpr std::size_t total_orders = 1'000'000;
+int main(int argc, char** argv) {
+    std::size_t total_orders = 1'000'000;
+    if (argc > 1) {
+        total_orders = static_cast<std::size_t>(std::stoull(argv[1]));
+    }
     OrderBook book;
     std::mt19937_64 rng(42);
     std::uniform_real_distribution<double> coin(0.0, 1.0);

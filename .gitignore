@@ -1,0 +1,48 @@
+.DS_Store
+# Build directories
+/build/
+/cmake-build-*/
+
+# CMake files
+CMakeFiles/
+CMakeCache.txt
+
+# Compiled objects
+*.o
+*.obj
+*.so
+*.dylib
+*.dll
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.egg-info/
+.eggs/
+dist/
+build/
+pip-wheel-metadata/
+.venv/
+venv/
+env/
+.env
+
+# pybind11 / extension
+matchzero*.so
+*.cpython-*-*.so
+
+# Generated data and logs (large files)
+/data/
+/data/*.csv
+trades.csv
+bench_results.csv
+snapshots/
+snapshots/*.csv
+logs/
+logs/*.log
+
+# IDEs
+.vscode/
+.idea/
