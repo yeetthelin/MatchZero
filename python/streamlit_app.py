@@ -1,5 +1,6 @@
 import pathlib
 import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
 import streamlit.components.v1 as components
 import plotly.express as px
@@ -10,6 +11,11 @@ import time
 
 ROOT = pathlib.Path.cwd()
 TRADES_CSV = ROOT / "trades.csv"
+SNAPSHOT_CANDIDATES = [
+    ROOT / "snapshots.csv",
+    ROOT / "snapshot.csv",
+    ROOT / "book_snapshots.csv",
+]
 
 st.title("MatchZero — Order Book Observability")
 
@@ -35,11 +41,44 @@ query_params = _read_query_params()
 auto_refresh_default = query_params.get("auto_refresh", "0").lower() in {"1", "true", "yes", "on"}
 refresh_interval_default = int(query_params.get("refresh_interval", "5") or 5)
 
+
+def _time_column(frame: pd.DataFrame) -> str | None:
+    for candidate in ("timestamp", "timestamp_ns", "time", "ts"):
+        if candidate in frame.columns:
+            return candidate
+    return None
+
+
+def _add_time_axis(frame: pd.DataFrame) -> pd.DataFrame:
+    time_col = _time_column(frame)
+    if time_col is None:
+        frame = frame.copy()
+        frame["_idx"] = range(len(frame))
+        return frame
+
+    frame = frame.copy()
+    if time_col.endswith("_ns"):
+        frame["_ts"] = pd.to_datetime(frame[time_col], unit="ns", errors="coerce")
+    else:
+        try:
+            frame["_ts"] = pd.to_datetime(frame[time_col])
+        except Exception:
+            frame["_ts"] = pd.to_datetime(frame[time_col], unit="s", errors="coerce")
+    return frame
+
+
+def _price_quantity_columns(frame: pd.DataFrame) -> tuple[str | None, str | None]:
+    price_col = "price" if "price" in frame.columns else None
+    qty_candidates = ("quantity", "qty", "size", "volume")
+    qty_col = next((col for col in qty_candidates if col in frame.columns), None)
+    return price_col, qty_col
+
 if not TRADES_CSV.exists():
     st.warning(f"No trades.csv found at {TRADES_CSV}. Run a driver/backtest first.")
     st.stop()
 
 df = pd.read_csv(TRADES_CSV)
+df = _add_time_axis(df)
 
 st.subheader("Summary")
 total_trades = len(df)
@@ -62,17 +101,55 @@ col3.metric("VWAP", f"{vwap:.6f}" if vwap is not None else "N/A")
 st.subheader("Recent trades")
 st.dataframe(df.tail(200))
 
-if "price" in df.columns:
+price_col, qty_col = _price_quantity_columns(df)
+
+if price_col:
     st.subheader("Price over time")
-    if "timestamp" in df.columns:
-        try:
-            df["_ts"] = pd.to_datetime(df["timestamp"]) 
-        except Exception:
-            df["_ts"] = pd.to_datetime(df["timestamp"], unit="s", errors="coerce")
-        fig = px.scatter(df, x="_ts", y="price", size=volume_col if volume_col else None, hover_data=df.columns)
+    if "_ts" in df.columns and df["_ts"].notna().any():
+        fig = px.scatter(df, x="_ts", y=price_col, size=qty_col if qty_col else None, hover_data=df.columns)
     else:
-        fig = px.line(df.reset_index(), x="index", y="price")
-    st.plotly_chart(fig, width='stretch')
+        fig = px.line(df.reset_index(), x="index", y=price_col)
+    st.plotly_chart(fig, width="stretch")
+
+if price_col and qty_col:
+    st.subheader("VWAP over time")
+    cumulative_notional = (df[price_col] * df[qty_col]).cumsum()
+    cumulative_volume = df[qty_col].cumsum().replace(0, pd.NA)
+    vwap_series = cumulative_notional / cumulative_volume
+    vwap_frame = df.copy()
+    vwap_frame["vwap"] = vwap_series
+    vwap_frame = vwap_frame.dropna(subset=["vwap"])
+    if not vwap_frame.empty:
+        if "_ts" in vwap_frame.columns and vwap_frame["_ts"].notna().any():
+            vwap_fig = px.line(vwap_frame, x="_ts", y="vwap")
+        else:
+            vwap_fig = px.line(vwap_frame.reset_index(), x="index", y="vwap")
+        st.plotly_chart(vwap_fig, width="stretch")
+
+snapshot_path = next((path for path in SNAPSHOT_CANDIDATES if path.exists()), None)
+if snapshot_path is not None:
+    snapshot_df = pd.read_csv(snapshot_path)
+    depth_cols = [
+        column
+        for column in snapshot_df.columns
+        if column.startswith("bid_depth_") or column.startswith("ask_depth_")
+    ]
+    if depth_cols:
+        st.subheader("Book depth heatmap")
+        heatmap_frame = snapshot_df[depth_cols].fillna(0.0)
+        heatmap = go.Figure(
+            data=go.Heatmap(
+                z=heatmap_frame.to_numpy(),
+                x=depth_cols,
+                y=list(range(len(heatmap_frame))),
+                colorscale="Viridis",
+                colorbar=dict(title="Qty"),
+            )
+        )
+        heatmap.update_layout(xaxis_title="Book level", yaxis_title="Snapshot index")
+        st.plotly_chart(heatmap, width="stretch")
+else:
+    st.info("Depth snapshots were not found yet. If you generate `snapshots.csv`, the heatmap will appear here automatically.")
 
 # Show last modified and allow manual refresh
 try:

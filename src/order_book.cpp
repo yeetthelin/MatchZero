@@ -47,7 +47,10 @@ std::vector<Trade> OrderBook::TradeBuffer::drain() {
 }
 
 OrderBook::OrderBook(std::size_t trade_buffer_capacity)
-    : trade_buffer_(trade_buffer_capacity) {}
+    : trade_buffer_(trade_buffer_capacity) {
+    order_index_.reserve(1 << 20);
+    order_locations_.reserve(1 << 20);
+}
 
 void OrderBook::set_trade_callback(std::function<void(const Trade&)> callback) {
     trade_callback_ = std::move(callback);
@@ -259,6 +262,8 @@ void OrderBook::erase_order_from_level(Side side, double price, uint64_t order_i
     });
     if (order_it != level.end()) {
         level.erase(order_it);
+        order_index_.erase(order_id);
+        order_locations_.erase(order_id);
     }
 }
 
