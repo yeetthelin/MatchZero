@@ -46,3 +46,6 @@ logs/*.log
 # IDEs
 .vscode/
 .idea/
+
+__pycache__/
+*.pyc

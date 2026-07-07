@@ -2,14 +2,13 @@ import pathlib
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
-import streamlit.components.v1 as components
 import plotly.express as px
 
 st.set_page_config(page_title="MatchZero Dashboard", layout="wide")
 
 import time
 
-ROOT = pathlib.Path.cwd()
+ROOT = pathlib.Path(__file__).resolve().parents[1]
 TRADES_CSV = ROOT / "trades.csv"
 SNAPSHOT_CANDIDATES = [
     ROOT / "snapshots.csv",
@@ -58,7 +57,13 @@ def _add_time_axis(frame: pd.DataFrame) -> pd.DataFrame:
 
     frame = frame.copy()
     if time_col.endswith("_ns"):
-        frame["_ts"] = pd.to_datetime(frame[time_col], unit="ns", errors="coerce")
+        numeric = pd.to_numeric(frame[time_col], errors="coerce")
+        # Support mixed datasets: older rows may use logical counters while newer
+        # rows use true epoch nanoseconds.
+        epoch_mask = numeric >= 1e15
+        frame["_ts"] = pd.to_datetime(numeric.where(epoch_mask), unit="ns", errors="coerce")
+        if (~epoch_mask).any():
+            frame["_tick"] = numeric.where(~epoch_mask)
     else:
         try:
             frame["_ts"] = pd.to_datetime(frame[time_col])
@@ -99,7 +104,10 @@ col2.metric("Total volume", f"{total_volume}" if total_volume is not None else "
 col3.metric("VWAP", f"{vwap:.6f}" if vwap is not None else "N/A")
 
 st.subheader("Recent trades")
-st.dataframe(df.tail(200))
+display_df = df.tail(200).copy()
+if "timestamp_ns" in display_df.columns:
+    display_df["timestamp_ns"] = display_df["timestamp_ns"].astype("Int64").astype(str)
+st.dataframe(display_df)
 
 price_col, qty_col = _price_quantity_columns(df)
 
@@ -107,6 +115,9 @@ if price_col:
     st.subheader("Price over time")
     if "_ts" in df.columns and df["_ts"].notna().any():
         fig = px.scatter(df, x="_ts", y=price_col, size=qty_col if qty_col else None, hover_data=df.columns)
+    elif "_tick" in df.columns and df["_tick"].notna().any():
+        fig = px.line(df, x="_tick", y=price_col)
+        fig.update_layout(xaxis_title="logical timestamp (tick)")
     else:
         fig = px.line(df.reset_index(), x="index", y=price_col)
     st.plotly_chart(fig, width="stretch")
@@ -122,6 +133,9 @@ if price_col and qty_col:
     if not vwap_frame.empty:
         if "_ts" in vwap_frame.columns and vwap_frame["_ts"].notna().any():
             vwap_fig = px.line(vwap_frame, x="_ts", y="vwap")
+        elif "_tick" in vwap_frame.columns and vwap_frame["_tick"].notna().any():
+            vwap_fig = px.line(vwap_frame, x="_tick", y="vwap")
+            vwap_fig.update_layout(xaxis_title="logical timestamp (tick)")
         else:
             vwap_fig = px.line(vwap_frame.reset_index(), x="index", y="vwap")
         st.plotly_chart(vwap_fig, width="stretch")
@@ -155,8 +169,19 @@ else:
 try:
     mtime = TRADES_CSV.stat().st_mtime
     from datetime import datetime
+    now = datetime.now().timestamp()
+    age_sec = max(0.0, now - mtime)
+    st.sidebar.write("trades.csv path:")
+    st.sidebar.write(str(TRADES_CSV))
     st.sidebar.write("trades.csv last modified:")
     st.sidebar.write(datetime.fromtimestamp(mtime).isoformat())
+    st.sidebar.write(f"rows: {len(df)}")
+    if "timestamp_ns" in df.columns and not df.empty:
+        st.sidebar.write(f"latest timestamp_ns: {df['timestamp_ns'].iloc[-1]}")
+    if age_sec > 2 * int(refresh_interval_default):
+        st.sidebar.warning(
+            "No recent file updates detected. Start `python/live_feed.py` in another terminal for live updates."
+        )
 except Exception:
     pass
 
@@ -175,7 +200,7 @@ if st.sidebar.button("Refresh"):
         # As a last resort, instruct the user to manually reload.
         st.sidebar.info("Please reload the page to refresh.")
 
-# Auto-refresh (client-side)
+# Auto-refresh (server-side rerun)
 auto = st.sidebar.checkbox("Auto-refresh page", value=auto_refresh_default, key="auto_refresh_enabled")
 interval = st.sidebar.number_input(
     "Refresh interval (seconds)",
@@ -193,17 +218,8 @@ if query_params.get("auto_refresh") != current_params["auto_refresh"] or query_p
     _write_query_params(current_params)
 
 if auto:
-    refresh_ms = int(interval) * 1000
-    components.html(
-        f"""
-        <script>
-          setTimeout(() => {{
-            window.parent.location.reload();
-          }}, {refresh_ms});
-        </script>
-        """,
-        height=0,
-    )
+        time.sleep(int(interval))
+        st.rerun()
 
 st.write("Download trades CSV:")
 with open(TRADES_CSV, "rb") as fh:

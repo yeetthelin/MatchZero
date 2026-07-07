@@ -1,10 +1,5 @@
 MatchZero is a high-performance in-memory limit order book (LOB) engine implemented in C++ with a Python backtesting and observability layer (pybind11 + Streamlit).
 
-Status
-------
-- Demo/research-ready: core matching engine, Python bindings, backtester, benchmark harness, trade logging, snapshotting, and a Streamlit dashboard are implemented.
-- Profiling-driven optimization applied: container reservation reduced allocator churn. Measured improvement: p99.9 latency reduced from ~4.8 µs → ~2.08 µs and throughput increased from ~4.7M → ~5.48M orders/sec (1M synthetic workload on macOS/clang).
-
 Quick start (macOS / Python 3.12)
 --------------------------------
 1. Build the C++ library and Python extension (pybind11):
@@ -66,15 +61,6 @@ Next steps / suggestions
 - Implement multi-threaded ingestion and scale tests for multi-core performance.
 - Add WebSocket live feed to the dashboard and expand test coverage.
 
-Contributing
-------------
-Contributions welcome — open issues and PRs. See `python/` and `src/` for examples and tests.
-
-License
--------
-MIT (add LICENSE file if you want explicit license text).
-
-
 Quick start
 
 - Build the Python extension (macOS example):
@@ -101,12 +87,32 @@ PYTHONPATH=. python3 python/backtest.py
 # or run demos in C++: ./mm_driver && ./driver
 ```
 
+- Run a continuous live feed (recommended for dashboard auto-refresh):
+
+```bash
+# writes/appends trades continuously to trades.csv
+PYTHONPATH=. python3 python/live_feed.py --dedupe-on-start
+```
+
+- Start from a fresh `trades.csv` each run (no carry-over rows):
+
+```bash
+PYTHONPATH=. python3 python/live_feed.py --reset-output
+```
+
+- One-shot cleanup for duplicate `trade_id` rows in `trades.csv`:
+
+```bash
+PYTHONPATH=. python3 python/live_feed.py --dedupe-on-start --dedupe-only
+```
+
 Troubleshooting
 
 - "Could not find a version that satisfies the requirement matchzero": `matchzero` is a local C++ extension, not a PyPI package. Build the extension (see Quick start) and run with `PYTHONPATH=.` so Python finds the .so file.
 - `streamlit` not found on PATH: either run via `python -m streamlit` or add `~/Library/Python/3.12/bin` (or your pip user bin) to your PATH.
 - Streamlit reload/experimental APIs: older/newer Streamlit versions change APIs like `experimental_rerun`. The dashboard uses query-param persistence and a small client reload script — if you see "Please reload the page to refresh.", do a manual browser reload once.
 - macOS linking: on macOS we use `-undefined dynamic_lookup` to allow Python to resolve the C API at runtime. If you see linker errors, ensure your Python dev headers and `pybind11` are installed and you're using the same Python interpreter as in `python3`.
+- Dashboard refresh only re-reads `trades.csv`; to see changing values, keep a producer running (for example `python/live_feed.py`).
 
 Files
 
